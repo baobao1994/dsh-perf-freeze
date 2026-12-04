@@ -8,8 +8,7 @@
 
 <p align="center">
   <a href="https://www.npmjs.com/package/dsh-perf-freeze"><img src="https://img.shields.io/npm/v/dsh-perf-freeze.svg" alt="npm version"></a>
-  <a href="https://www.npmjs.com/package/dsh-perf-freeze"><img src="https://img.shields.io/npm/dm/dsh-perf-freeze.svg" alt="npm downloads"></a>
-  <a href="./LICENSE"><img src="https://img.shields.io/npm/l/dsh-perf-freeze.svg" alt="license"></a>
+  <a href="./LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue.svg" alt="license MIT"></a>
   <a href="https://nodejs.org"><img src="https://img.shields.io/badge/node-%3E%3D20-3c873a" alt="node"></a>
   <a href="https://github.com/deepseek-ai/deepseek-harness"><img src="https://img.shields.io/badge/DSH-0.2.x-4f46e5" alt="DSH"></a>
 </p>
