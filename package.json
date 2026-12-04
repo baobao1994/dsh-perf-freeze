@@ -1,0 +1,60 @@
+{
+  "name": "dsh-perf-freeze",
+  "version": "0.1.0",
+  "description": "停掉 DSH 界面里最贵的无限循环动画（转圈点、行扫光），实测主线程占用 34.8% → 2.3%。Stops DSH's expensive infinite keyframe animations.",
+  "type": "module",
+  "main": "index.js",
+  "exports": {
+    ".": "./index.js",
+    "./client": "./client.js",
+    "./locale/*.json": "./locale/*.json",
+    "./icon": "./icon.png",
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "index.js",
+    "client.js",
+    "cordis.patch.yml",
+    "locale/*.json",
+    "icon.png",
+    "README.md",
+    "LICENSE",
+    "docs/benchmark.svg"
+  ],
+  "keywords": [
+    "dsh",
+    "dsh-plugin",
+    "deepseek-harness",
+    "cordis",
+    "performance",
+    "css",
+    "animation",
+    "jank"
+  ],
+  "license": "MIT",
+  "author": "gww",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/baobao1994/dsh-perf-freeze.git"
+  },
+  "homepage": "https://github.com/baobao1994/dsh-perf-freeze#readme",
+  "bugs": {
+    "url": "https://github.com/baobao1994/dsh-perf-freeze/issues"
+  },
+  "publishConfig": {
+    "access": "public"
+  },
+  "engines": {
+    "node": ">=20",
+    "dsh": ">=0.2.2-rc.1 <0.3.0-0"
+  },
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web",
+      "immediately": true
+    }
+  }
+}

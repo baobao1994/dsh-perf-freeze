@@ -1,0 +1,1 @@
+{ "meta": { "title": "Render performance: stop looping animations", "description": "Stops DSH's infinite keyframe animations (spinner dot and row shimmer). Measured main-thread load fell from 34.8% to 2.3%, with hovers and panel transitions kept." } }

@@ -1,0 +1,8 @@
+# dsh-perf-freeze bundle patch
+#
+# 只挂一行 host 半边。这一行存在的唯一意义：`dsh-client-modules` 是扫描
+# **已挂载的 Loader 条目**来找 `dsh.client` 声明的，没有这一行浏览器半边就不会
+# 被下发。真正的活在 client.js（注入一条样式，停掉无限循环的关键帧动画）。
+- insert:
+    - id: perf-freeze
+      name: 'dsh-perf-freeze'

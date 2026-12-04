@@ -1,0 +1,209 @@
+<p align="center">
+  <img src="icon.png" width="88" height="88" alt="dsh-perf-freeze">
+</p>
+
+<h1 align="center">dsh-perf-freeze · 渲染性能</h1>
+
+<p align="center">把界面里最贵的无限循环动画停掉，一条 CSS，主线程占用实测 <b>34.8% → 2.3%</b>。</p>
+
+<p align="center">
+  <a href="https://www.npmjs.com/package/dsh-perf-freeze"><img src="https://img.shields.io/npm/v/dsh-perf-freeze.svg" alt="npm version"></a>
+  <a href="https://www.npmjs.com/package/dsh-perf-freeze"><img src="https://img.shields.io/npm/dm/dsh-perf-freeze.svg" alt="npm downloads"></a>
+  <a href="./LICENSE"><img src="https://img.shields.io/npm/l/dsh-perf-freeze.svg" alt="license"></a>
+  <a href="https://nodejs.org"><img src="https://img.shields.io/badge/node-%3E%3D20-3c873a" alt="node"></a>
+  <a href="https://github.com/deepseek-ai/deepseek-harness"><img src="https://img.shields.io/badge/DSH-0.2.x-4f46e5" alt="DSH"></a>
+</p>
+
+<p align="center">一个 <a href="https://github.com/deepseek-ai/deepseek-harness">DeepSeek Harness</a> 插件。零依赖、零网络请求：只往 <code>document.head</code> 塞一个 <code>&lt;style&gt;</code>。</p>
+
+<p align="center">
+  <a href="#为什么">为什么</a> ·
+  <a href="#安装">安装</a> ·
+  <a href="#代价与边界">代价与边界</a> ·
+  <a href="#english">English</a>
+</p>
+
+---
+
+- 只停**关键帧动画**，保留 `transition` —— hover、面板滑入照旧顺滑
+- 用 `*` 而不是写死 CSS Modules 哈希类名 —— DSH 升级后不会失效
+- 零依赖、零网络请求、不读任何数据 —— 只往 `document.head` 塞一个 `<style>`
+
+## 为什么
+
+DSH 在「有任务在跑」时，会给每个进行中的行挂上加载动效：
+
+| 动画 | 元素 | 规格 |
+|---|---|---|
+| `state-dot-spin` / `state-dot-dash` | 13×13 SVG 转圈点 | 1.5s linear infinite |
+| `row-shimmer-sweep` / `row-shimmer-highlight` | 每行两层扫光（`mask-image`） | 1.5s steps(48) infinite |
+
+屏幕面积占比不到 1%，代价却极大。2026-12-04 在本机（MacBook Pro，macOS 27.2.1，DSH 0.2.2-rc.5）用 CDP 取 React 主线程 `TaskDuration`：
+
+| 状态 | 主线程 Task | Style | Layout |
+|---|---|---|---|
+| 有动画（8 个） | **34.8%** | 2.8% | 6.5% |
+| 停掉动画 | **2.3%** | 0.1% | 0.1% |
+
+![主线程 TaskDuration：34.8% → 2.3%](https://raw.githubusercontent.com/baobao1994/dsh-perf-freeze/main/docs/benchmark.svg)
+
+原因是两件事叠加：
+
+1. `mask-image` 让该图层**每帧重新栅格化**；
+2. DSH 桌面窗口是透明 + 系统 vibrancy，每帧还要与桌面**重新合成**。
+
+同一次测量中，GPU 侧另有约 20–25% 的开销。小元素之所以贵，是因为它在持续制造合成工作，而不是因为它大。
+
+## 做的是什么
+
+注入一条样式，把关键帧动画的时长压到 0：
+
+```css
+* {
+  animation-duration: 0s !important;
+  animation-iteration-count: 1 !important;
+}
+.Spinner { animation: none !important }
+```
+
+几个刻意的选择：
+
+| 选择 | 原因 |
+|---|---|
+| `animation-duration: 0s` + `iteration-count: 1` | 无限循环立刻「跑完」并停住；一次性入场动画直接跳到终态，看起来像直接出现，而不是闪一下 |
+| 不动 `transition` | hover、抽屉、面板滑入仍然有过渡，交互手感不变 |
+| `!important` | 动画声明的选择器往往比 `*` 更具体，个别还带 `!important`；要压过它们，只能同样用 `!important` |
+| `*` 而不是 `_sweep_1rdzk_34` | CSS Modules 的哈希类名每次构建都变，写死等于绑定某个 DSH 版本 |
+| `.Spinner { animation: none }` | 兜底：个别转圈组件在 0s 时长下会停在怪异的首帧，直接禁用它的动画更干净 |
+
+样式元素的 id 是 `dsh-perf-freeze`，插件被禁用或卸载时由 effect 的清理函数移除，不留残渣。
+
+## 安装
+
+需要 DSH `>= 0.2.2-rc.1 < 0.3.0`（在 0.2.2-rc.5 上实测）。
+
+### 方式一：插件面板（推荐）
+
+**Plugins → Add plugin**，填包名 `dsh-perf-freeze`，安装后确认它在 bundle 列表里已启用，重启 DSH。
+
+### 方式二：命令行（自建 profile）
+
+桌面版的 `desktop` profile 由 Electron 应用独占管理，`dsh plugin --profile desktop ...` 会直接报 `managed exclusively by the Electron application`，请走方式一。自己用 `dsh` 启动的 profile 可以用：
+
+```bash
+dsh plugin --profile web add dsh-perf-freeze
+```
+
+再把包名加进该 profile 的 `package.json` 里的 `dsh.profile.bundles`：
+
+```jsonc
+"dsh": { "profile": { "bundles": [ /* ... */ "dsh-perf-freeze" ] } }
+```
+
+重启 DSH 生效。
+
+### 方式三：本地开发（link）
+
+```bash
+cd ~/.dsh/profiles/desktop
+ln -s /path/to/dsh-perf-freeze node_modules/dsh-perf-freeze
+```
+
+```jsonc
+"dependencies": { "dsh-perf-freeze": "link:/path/to/dsh-perf-freeze" }
+```
+
+同样要把它加进 `dsh.profile.bundles`，然后重启。
+
+## 生效验证
+
+打开 DevTools Console：
+
+```js
+document.getElementById('dsh-perf-freeze') !== null   // 样式已注入
+document.getAnimations().length                    // 期望 0
+```
+
+期望 `0`；如果不为 `0`，说明页面上还有 Web Animations API / JS 驱动的动画，这一条 CSS 管不到它们（见下节）。
+
+肉眼判断：转圈点和行扫光停住，但行内的「用时 X 分 Y 秒」仍在递增 —— 加载态从「动」变成「静」，仍然可读。
+
+想自己复测主线程占用：让 DSH 以 Chromium 远程调试端口启动，连上后调 CDP 的 `Performance.getMetrics`，取 `TaskDuration`、`Style`、`Layout`：
+
+```bash
+curl -s http://127.0.0.1:9222/json/list   # 找到页面 target
+```
+
+对比「动画在跑」与「停掉动画」两个状态，各采 30 秒左右即可复现量级差异。
+
+## 代价与边界
+
+这个插件是**全局**的、**无条件**的。它不相信「只关掉那两个动画」的精细选择，换来的是升级不失效。代价要认：
+
+| 项目 | 影响 |
+|---|---|
+| 加载动画变静态 | 转圈点、行扫光不再动；「用时」文字仍在走，仍能看出在干活 |
+| 一次性入场动画直接到终态 | 不再有淡入/滑入，元素直接出现 |
+| `animationend` 会立刻触发 | 若有代码等动画结束再做事，它会**提前**执行；DSH 自带 UI 未见依赖，但第三方插件可能 |
+| 其他插件的装饰动画也会停 | 因为是 `*`：宠物、光效、庆祝动画一并静音 |
+| 伪元素动画不受影响 | `*` 不匹配 `::before` / `::after`；当前 DSH 的加载动画都在元素自身 |
+| Shadow DOM 内部不受影响 | 样式不穿透 shadow root |
+| 不处理 WAAPI / JS 驱动的动画 | `requestAnimationFrame`、`element.animate()` 照旧跑 |
+| 不处理模糊与透明窗口合成 | 那是另一个方向（见下节） |
+
+如果只想要「窗口隐藏时才暂停」，或者想按开关分项治理，本插件不是那个工具。
+
+## 与同类插件的关系
+
+DSH 生态里已经有一批性能向插件，职责不同，可以叠加：
+
+| 包 | 做什么 | 与本插件的关系 |
+|---|---|---|
+| [`@huakirax/dsh-perf-css`](https://www.npmjs.com/package/@huakirax/dsh-perf-css) | 命名相近、实现不同：只在页面隐藏时暂停动画 | 与本插件功能重叠，装一个即可；它不解决窗口在前台时的开销 |
+| [`dsh-perf-boost`](https://www.npmjs.com/package/dsh-perf-boost) | 关背景模糊、减动画、空闲降帧，带设置页与节省统计 | 功能更宽；若已用它并开了「减少动画」，本插件收益会变小 |
+| [`dsh-perf-hud`](https://www.npmjs.com/package/dsh-perf-hud) | 卡顿记录与归因，回答「刚才那一下卡在哪」 | 观测工具，与本插件互补 |
+| [`dsh-chat-perf-css`](https://github.com/Light-EI/dsh-chat-perf-css) | 用 `content-visibility` 跳过视口外聊天行的布局与绘制 | 长对话方向，与本插件互补 |
+| [`dsh-math-perf`](https://www.npmjs.com/package/dsh-math-perf) | 只为视口附近的数学/代码块渲染 | 长文档方向，与本插件互补 |
+
+一句话定位：**最小、无条件、升级不失效的一条 CSS**。它不试图做成设置面板，也不替代观测工具。
+
+## 开发
+
+浏览器半边是 `client.js`，通过 `window.__ModuleLoader__.load` 注册；宿主半边 `index.js` 是空实现，存在的唯一原因是客户端模块扫描的是**已挂载的 Loader 条目**——没有 `cordis.patch.yml` 里那一行，`client.js` 不会被下发。
+
+```bash
+node --check client.js   # 语法检查
+npm pack --dry-run       # 看会发布哪些文件
+```
+
+改完 `client.js` 后重启 DSH 最稳妥：客户端模块在启动时下发，热更新的行为不要依赖。
+
+发布统一走 `dsh-plugins/publish.sh`（每次强制核对 npm 登录态，换 IP 后不用记手动流程）：
+
+```bash
+cd ..
+./publish.sh                 # 提示「插件文件夹」，填 dsh-perf-freeze 即可
+./publish.sh --dry-run       # 只做登录核对 + 版本查重 + 打包预检
+```
+
+## 卸载
+
+从 `dsh.profile.bundles` 移除该行并重启；样式元素会随清理函数一起消失。也可以只在 **Plugins** 面板里禁用。
+
+## 许可
+
+[MIT](./LICENSE) © 2026 gww
+
+---
+
+## English
+
+**dsh-perf-freeze** is a tiny DeepSeek Harness (DSH) plugin that stops the expensive infinite keyframe animations in the UI: the 13×13 spinner dot and the per-row `mask-image` shimmer. Measured on a MacBook Pro (macOS 27.2.1, DSH 0.2.2-rc.5): main-thread `TaskDuration` dropped from **34.8% to 2.3%** while 8 animations were running.
+
+It injects one rule — `* { animation-duration: 0s !important; animation-iteration-count: 1 !important }` — so hovers and panel transitions keep working, and CSS Modules hashes never bind it to a DSH version.
+
+Install: **Plugins → Add plugin → `dsh-perf-freeze`**. On a CLI-launched profile, `dsh plugin --profile <name> add dsh-perf-freeze` plus a `dsh.profile.bundles` entry (the Electron-managed `desktop` profile only accepts the panel).
+
+Trade-offs: loaders become static, one-shot entrance animations jump to their end state, `animationend` fires immediately, and every other plugin's CSS animation is silenced too (`*`). It does not touch WAAPI/`requestAnimationFrame` animations, pseudo-elements, shadow DOM, vibrancy, or backdrop blur.
+
+Requires DSH `>= 0.2.2-rc.1 < 0.3.0` and Node `>= 20`. MIT licensed.
