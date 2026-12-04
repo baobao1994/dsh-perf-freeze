@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="icon.png" width="88" height="88" alt="dsh-perf-freeze">
+  <img src="https://raw.githubusercontent.com/baobao1994/dsh-perf-freeze/main/icon.png" width="88" height="88" alt="dsh-perf-freeze">
 </p>
 
 <h1 align="center">dsh-perf-freeze · 渲染性能</h1>
