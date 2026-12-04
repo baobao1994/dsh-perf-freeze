@@ -186,6 +186,8 @@ cd ..
 ./publish.sh --dry-run       # 只做登录核对 + 版本查重 + 打包预检
 ```
 
+如果 npm 要二次验证，终端会提示按 Enter 打开浏览器授权页，点「Authorize」即可，不需要手抄验证码。
+
 ## 卸载
 
 从 `dsh.profile.bundles` 移除该行并重启；样式元素会随清理函数一起消失。也可以只在 **Plugins** 面板里禁用。
