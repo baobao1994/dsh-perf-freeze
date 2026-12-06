@@ -24,8 +24,8 @@
 
 ---
 
-- 只停**关键帧动画**，保留 `transition` —— hover、面板滑入照旧顺滑
-- 用 `*` 而不是写死 CSS Modules 哈希类名 —— DSH 升级后不会失效
+- 只停**这两类无限循环动画** —— 一次性入场/退场动画与 `transition` 全部照旧
+- 用 DOM 上写死的属性做锚点，不写死 CSS Modules 哈希类名 —— DSH 升级后不会失效
 - 零依赖、零网络请求、不读任何数据 —— 只往 `document.head` 塞一个 `<style>`
 
 ## 为什么
@@ -34,8 +34,8 @@ DSH 在「有任务在跑」时，会给每个进行中的行挂上加载动效�
 
 | 动画 | 元素 | 规格 |
 |---|---|---|
-| `state-dot-spin` / `state-dot-dash` | 13×13 SVG 转圈点 | 1.5s linear infinite |
-| `row-shimmer-sweep` / `row-shimmer-highlight` | 每行两层扫光（`mask-image`） | 1.5s steps(48) infinite |
+| `state-dot-spin` / `state-dot-dash` | 14×14 SVG 转圈点 | 1.5s linear infinite |
+| `row-shimmer-sweep` / `row-shimmer-highlight` | 每行两层扫光（sweep 带 `mask-image`，highlight 只有 `transform`） | 1.5s steps(48) infinite |
 
 屏幕面积占比不到 1%，代价却极大。2026-12-04 在本机（MacBook Pro，macOS 27.2.1，DSH 0.2.2-rc.5）用 CDP 取 React 主线程 `TaskDuration`：
 
@@ -55,25 +55,23 @@ DSH 在「有任务在跑」时，会给每个进行中的行挂上加载动效�
 
 ## 做的是什么
 
-注入一条样式，把关键帧动画的时长压到 0：
+注入一条样式，只停这两类无限循环动画：
 
 ```css
-* {
-  animation-duration: 0s !important;
-  animation-iteration-count: 1 !important;
-}
-.Spinner { animation: none !important }
+svg[data-state="ongoing"] * { animation: none !important }
+[data-shimmer] > [aria-hidden][inert] { display: none !important }
 ```
 
 几个刻意的选择：
 
 | 选择 | 原因 |
 |---|---|
-| `animation-duration: 0s` + `iteration-count: 1` | 无限循环立刻「跑完」并停住；一次性入场动画直接跳到终态，看起来像直接出现，而不是闪一下 |
+| `data-state="ongoing"` / `aria-hidden` + `inert` | 都是上游写死在 DOM 上的属性；CSS Modules 的哈希类名每次构建都变，写死等于绑定某个 DSH 版本 |
+| `svg[data-state="ongoing"] *` 而不是 `circle` | spin 挂在 `<g>` 上、dash 挂在 `<circle>` 上，只写 `circle` 会漏掉 spin（实测漏 1 个动画） |
+| 扫光用 `display: none` 而不是 `animation: none` | mask 图层直接不进合成树，比停动画更省；上游 `prefers-reduced-motion` 也是这么处理的 |
+| 不碰 `*` | `*` 会把 toast、弹窗、菜单、tooltip 的一次性动画一起压成 0s，见下方「代价与边界」 |
+| `!important` | 动画声明的选择器往往更具体，要压过它们只能用 `!important` |
 | 不动 `transition` | hover、抽屉、面板滑入仍然有过渡，交互手感不变 |
-| `!important` | 动画声明的选择器往往比 `*` 更具体，个别还带 `!important`；要压过它们，只能同样用 `!important` |
-| `*` 而不是 `_sweep_1rdzk_34` | CSS Modules 的哈希类名每次构建都变，写死等于绑定某个 DSH 版本 |
-| `.Spinner { animation: none }` | 兜底：个别转圈组件在 0s 时长下会停在怪异的首帧，直接禁用它的动画更干净 |
 
 样式元素的 id 是 `dsh-perf-freeze`，插件被禁用或卸载时由 effect 的清理函数移除，不留残渣。
 
@@ -119,13 +117,14 @@ ln -s /path/to/dsh-perf-freeze node_modules/dsh-perf-freeze
 打开 DevTools Console：
 
 ```js
-document.getElementById('dsh-perf-freeze') !== null   // 样式已注入
-document.getAnimations().length                    // 期望 0
+document.getElementById('dsh-perf-freeze') !== null              // 样式已注入
+document.querySelectorAll('svg[data-state="ongoing"] *').length    // >0 → 转圈点规则生效
+document.querySelectorAll('[data-shimmer]>[aria-hidden][inert]').length  // >0 → 扫光规则生效
 ```
 
-期望 `0`；如果不为 `0`，说明页面上还有 Web Animations API / JS 驱动的动画，这一条 CSS 管不到它们（见下节）。
+两个选择器命中数都 **大于 0** 才算真正生效。若为 `0`，说明上游改了属性名，规则静默失效（动画全回来），需要更新锚点。
 
-肉眼判断：转圈点和行扫光停住，但行内的「用时 X 分 Y 秒」仍在递增 —— 加载态从「动」变成「静」，仍然可读。
+肉眼判断：转圈点和行扫光停住，但行内的「用时 X 分 Y 秒」仍在递增 —— 加载态从「动」变成「静」，仍然可读。toast、弹窗、菜单的淡入滑入应当**照旧**。
 
 想自己复测主线程占用：让 DSH 以 Chromium 远程调试端口启动，连上后调 CDP 的 `Performance.getMetrics`，取 `TaskDuration`、`Style`、`Layout`：
 
@@ -137,18 +136,19 @@ curl -s http://127.0.0.1:9222/json/list   # 找到页面 target
 
 ## 代价与边界
 
-这个插件是**全局**的、**无条件**的。它不相信「只关掉那两个动画」的精细选择，换来的是升级不失效。代价要认：
+这个插件是**全局**的、**无条件**的，但**只作用于那两类元素**。代价要认：
 
 | 项目 | 影响 |
 |---|---|
 | 加载动画变静态 | 转圈点、行扫光不再动；「用时」文字仍在走，仍能看出在干活 |
-| 一次性入场动画直接到终态 | 不再有淡入/滑入，元素直接出现 |
-| `animationend` 会立刻触发 | 若有代码等动画结束再做事，它会**提前**执行；DSH 自带 UI 未见依赖，但第三方插件可能 |
-| 其他插件的装饰动画也会停 | 因为是 `*`：宠物、光效、庆祝动画一并静音 |
-| 伪元素动画不受影响 | `*` 不匹配 `::before` / `::after`；当前 DSH 的加载动画都在元素自身 |
+| 一次性入场/退场动画不受影响 | toast、弹窗、菜单、tooltip 的淡入滑入全部保留 |
+| 其他动画不受影响 | 终端光标闪烁、文件上传进度条、账户页扫边、第三方插件的装饰动画照旧运行 |
+| `animationstart` 空转 | 转圈点组件用它重置 `getAnimations()` 的 `startTime` 做多 spinner 相位同步；动画停掉后该机制不再产生效果，无害 |
+| 伪元素动画不受影响 | 选择器不匹配 `::before` / `::after`；当前 DSH 的加载动画都在元素自身 |
 | Shadow DOM 内部不受影响 | 样式不穿透 shadow root |
 | 不处理 WAAPI / JS 驱动的动画 | `requestAnimationFrame`、`element.animate()` 照旧跑 |
 | 不处理模糊与透明窗口合成 | 那是另一个方向（见下节） |
+| 上游改属性名会静默失效 | 两条规则都靠 DOM 属性锚定；若某版 DSH 改了 `data-state` 值或不再给扫光层传 `inert`，动画会全部回来（性能退回原样，界面功能不受损），不报错。见下方自检 |
 
 如果只想要「窗口隐藏时才暂停」，或者想按开关分项治理，本插件不是那个工具。
 
@@ -199,12 +199,12 @@ cd ..
 
 ## English
 
-**dsh-perf-freeze** is a tiny DeepSeek Harness (DSH) plugin that stops the expensive infinite keyframe animations in the UI: the 13×13 spinner dot and the per-row `mask-image` shimmer. Measured on a MacBook Pro (macOS 27.2.1, DSH 0.2.2-rc.5): main-thread `TaskDuration` dropped from **34.8% to 2.3%** while 8 animations were running.
+**dsh-perf-freeze** is a tiny DeepSeek Harness (DSH) plugin that stops the expensive infinite keyframe animations in the UI: the 14×14 spinner dot and the per-row shimmer (whose sweep layer carries `mask-image`). Measured on a MacBook Pro (macOS 27.2.1, DSH 0.2.2-rc.5): main-thread `TaskDuration` dropped from **34.8% to 2.3%** while 8 animations were running.
 
-It injects one rule — `* { animation-duration: 0s !important; animation-iteration-count: 1 !important }` — so hovers and panel transitions keep working, and CSS Modules hashes never bind it to a DSH version.
+It injects one rule pair — `svg[data-state="ongoing"] * { animation: none !important }` plus `[data-shimmer] > [aria-hidden][inert] { display: none !important }` — anchored on DOM attributes the upstream JSX writes unconditionally, so CSS Modules hashes never bind it to a DSH version. Only those two looping animations stop; one-shot entrance/exit animations (toast, modal, menu, tooltip), transitions, and every other animation in the app keep running.
 
 Install: **Plugins → Add plugin → `dsh-perf-freeze`**. On a CLI-launched profile, `dsh plugin --profile <name> add dsh-perf-freeze` plus a `dsh.profile.bundles` entry (the Electron-managed `desktop` profile only accepts the panel).
 
-Trade-offs: loaders become static, one-shot entrance animations jump to their end state, `animationend` fires immediately, and every other plugin's CSS animation is silenced too (`*`). It does not touch WAAPI/`requestAnimationFrame` animations, pseudo-elements, shadow DOM, vibrancy, or backdrop blur.
+Trade-offs: loaders become static while the elapsed-time text keeps counting. Nothing else is silenced. If an upstream release renames `data-state` or stops passing `inert` to the shimmer layer, both rules go silently inert and the animations return (performance reverts, functionality unaffected) — the verification snippet in the Chinese section catches this. It does not touch WAAPI/`requestAnimationFrame` animations, pseudo-elements, shadow DOM, vibrancy, or backdrop blur.
 
 Requires DSH `>= 0.2.2-rc.1 < 0.3.0` and Node `>= 20`. MIT licensed.
