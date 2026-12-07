@@ -55,17 +55,19 @@ DSH 在「有任务在跑」时，会给每个进行中的行挂上加载动效�
 
 ### 收紧后复测
 
-上表的 34.8% → 2.3% 是在「全量压制」下测的。改成两条精确规则后，2026-12-07 用本机 DSH 0.2.2-rc.5 的**真实 CSS**（`dsh-web-frontend/dist/assets/index-CSAdOBx6.css`，未删改）+ 按 `zd()` / `V2()` 源码逐属性还原的 DOM，在 headless Chrome 158 里做了三档对照，每次取 5 秒窗口的 `TaskDuration`，重复 2–3 次：
+上表的 34.8% → 2.3% 是在「全量压制」下测的。改成两条精确规则后，2026-12-07 在**真实 DSH 0.2.2-rc.5 窗口**里做了轮转对照：同一会话、同一批进行中的行（3 个转圈点 + 2 行扫光 = 8 个动画），每档 3 轮 × 10 秒，用 `--remote-debugging-port` 读 `Performance.getMetrics`：
 
-| 场景 | 无插件 | 旧 `*` 方案 | 现在两条规则 |
-|---|---|---|---|
-| 2 转圈点 + 2 扫光（即上表基准场景，8 个动画） | 193 / 255 / 268 ms | 1.0 / 2.5 / 6.6 ms | **2.3 / 2.3 / 2.8 ms** |
-| 2 转圈点 + 12 扫光 | 394 / 456 ms | 4.6 / 12.2 ms | **1.9 / 2.9 ms** |
-| 仅 hero 双点（无目标动画，对照组） | 2.2 / 2.8 ms | 3.0 / 14.3 ms | 2.1 / 3.1 ms |
+| 方案 | TaskDuration 中位 | 均值 | Style | Layout |
+|---|---|---|---|---|
+| 无插件 | 22.2%（2220 ms） | 23.5% | 188 ms | 472 ms |
+| 旧 `*` 方案 | 1.76%（176 ms） | 2.60% | 4.3 ms | 11.6 ms |
+| 现在两条规则 | **1.64%（164 ms）** | **1.91%** | 5.1 ms | 11.1 ms |
 
-基准场景两者中位数 2.5 ms 对 2.3 ms —— 持平。扫光多时新版反而更快（2.4 ms 对 8.4 ms）：`display: none` 把静态的 mask 层一起拿掉了，旧方案只是让它不动。对照组说明被放回来的那些循环动画（骨架屏 `opacity`、hero 点 `step-end`、上传进度 `transform`）成本在噪声以内。
+本轮「无插件」基准比 12-04 那次低，是进行中的行构成不同，不影响三档之间的相对关系。
 
-这些**绝对值不能和上面的 34.8% 直接比**：headless 没有透明窗口 + vibrancy，而那部分放大正是 34.8% 的前提。这组数据只用于同一环境下横向比较三种方案。真机 `TaskDuration` 尚未复测，数字待补。
+新规则与旧方案持平、略优 —— 「只停两类」没有换来性能损失。同一窗口里两条选择器命中 9 个 `svg[data-state="ongoing"]` 后代、3 个扫光层，扫光层 `display` 从 `block` 变 `none`。这是运行中界面的真实数据，不是还原出来的 DOM。
+
+补充一组可扩展性对照（headless Chrome 158 + 同样的真实 CSS + 按 `zd()` / `V2()` 还原的 DOM，扫光拉到 12 行）：旧方案 8.4 ms、新方案 2.4 ms（5 秒窗口）。`display: none` 把静态的 mask 层也拿掉了，扫光越多差距越大；对照组显示被放回来的那些循环动画（骨架屏 `opacity`、hero 点 `step-end`、上传进度 `transform`）成本在噪声以内。
 
 ## 做的是什么
 
@@ -217,7 +219,7 @@ cd ..
 
 ## English
 
-**dsh-perf-freeze** is a tiny DeepSeek Harness (DSH) plugin that stops the expensive infinite keyframe animations in the UI: the 14×14 spinner dot and the per-row shimmer (whose sweep layer carries `mask-image`). Measured on a MacBook Pro (macOS 27.2.1, DSH 0.2.2-rc.5): main-thread `TaskDuration` dropped from **34.8% to 2.3%** while 8 animations were running — that number was taken with the earlier blanket `*` rule. After narrowing to two selectors, a headless re-check against the real 0.2.2-rc.5 CSS and a DOM rebuilt from the upstream JSX shows the same steady-state cost as the blanket rule (2.5 ms vs 2.3 ms of main-thread task time per 5 s in the same 8-animation scenario) and less when many shimmers are on screen, because `display: none` also drops the static mask layer.
+**dsh-perf-freeze** is a tiny DeepSeek Harness (DSH) plugin that stops the expensive infinite keyframe animations in the UI: the 14×14 spinner dot and the per-row shimmer (whose sweep layer carries `mask-image`). Measured on a MacBook Pro (macOS 27.2.1, DSH 0.2.2-rc.5): main-thread `TaskDuration` dropped from **34.8% to 2.3%** while 8 animations were running — that number was taken with the earlier blanket `*` rule. After narrowing to two selectors, a live re-measurement in the running 0.2.2-rc.5 window (3 rounds × 10 s per arm, same session) gives a median **22.2% → 1.64%** for the targeted rules versus **1.76%** for the blanket rule: the narrowing costs nothing, and `display: none` on the shimmer layer is marginally cheaper than merely pausing it.
 
 It injects one rule pair — `svg[data-state="ongoing"] * { animation: none !important }` plus `[data-shimmer] > [aria-hidden][inert] { display: none !important }` — anchored on DOM attributes the upstream JSX writes unconditionally, so CSS Modules hashes never bind it to a DSH version. Only those two looping animations stop; one-shot entrance/exit animations (toast, modal, menu, tooltip), transitions, and every other animation in the app keep running.
 
