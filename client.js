@@ -5,10 +5,11 @@
  *
  * DSH 在「有任务在跑」时会给每个进行中的行挂上两个加载动画：
  *
- *   1. `_dsh-state-dot-spin` / `_dsh-state-dot-dash` —— 一个 13×13 的 SVG 转圈点，
+ *   1. `_dsh-state-dot-spin` / `_dsh-state-dot-dash` —— 一个 14×14 的 SVG 转圈点，
  *      1.5s linear infinite；
  *   2. `_dsh-row-shimmer-sweep` / `_dsh-row-shimmer-highlight` —— 每行两层扫光，
- *      用 `mask-image` + `transform`，1.5s steps(48) infinite。
+ *      sweep 用 `mask-image` + `transform`，highlight 只有 `transform`，
+ *      1.5s steps(48) infinite。
  *
  * 这两类动画只占极小面积，但实测（React 主线程 TaskDuration，2026-12-04）：
  *
@@ -20,11 +21,13 @@
  *
  * ## 做了什么
  *
- * 注一条样式，把「关键帧动画」停掉，但**保留 transition**（hover、面板滑入等
- * 过渡仍然顺滑）。用 `*` 而不是写死 CSS Modules 的哈希类名，所以升级 DSH 后
- * 依然有效：
+ * 注一条样式，**只**停上面这两类无限循环动画。用 DOM 上写死的属性做锚点，
+ * 而不是 CSS Modules 的哈希类名，所以升级 DSH 后依然有效：
  *
- *   * { animation-duration: 0s !important; animation-iteration-count: 1 !important }
+ *   svg[data-state="ongoing"] * { animation: none !important }
+ *   [data-shimmer] > [aria-hidden][inert] { display: none !important }
+ *
+ * 一次性入场/退场动画（toast、弹窗、菜单、tooltip）和 transition 全部不动。
  *
  * 代价：转圈点和扫光不再动，加载态变成静态（「用时 X 分 Y 秒」仍在走，仍然
  * 能看出它在工作）。
@@ -44,17 +47,19 @@ window.__ModuleLoader__.load({
     const STYLE_ID = 'dsh-perf-freeze'
 
     /**
-     * 只停关键帧动画，不动 transition。
-     * `animation-fill-mode` 默认不生效于 0s 时长，但一次性入场动画会**立即**跳到
-     * 终态 —— 这正是我们要的（入场看起来像直接出现，而不是闪一下）。
+     * 只停这两类无限循环动画，一次性入场/退场动画（toast、弹窗、菜单、tooltip）
+     * 全部保持原样。
+     *
+     * 锚点用上游写死在 DOM 上的属性，不用 CSS Modules 哈希类名，DSH 升级后仍有效：
+     *   - 转圈点：`zd()` 固定写 `data-state="ongoing"`；spin 挂在 <g> 上、dash 挂在
+     *     <circle> 上，所以用后代通配 `*`，只写 circle 会漏掉 spin。
+     *   - 行扫光：`V2()` 的 decoration 层固定带 `aria-hidden` + `inert`。用
+     *     display:none 而非 animation:none —— mask 图层直接不进合成树，比停动画更省，
+     *     与上游 prefers-reduced-motion 的处理一致。
      */
     const CSS = [
-      '*{',
-      'animation-duration:0s !important;',
-      'animation-iteration-count:1 !important;',
-      '}',
-      /* 转圈点的弧形描边在 0s 时长下会停在首帧；给一个能看懂的静态形态 */
-      '.Spinner{animation:none !important}',
+      'svg[data-state="ongoing"] *{animation:none !important}',
+      '[data-shimmer]>[aria-hidden][inert]{display:none !important}',
     ].join('')
 
     function mountStyle() {
