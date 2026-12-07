@@ -4,7 +4,7 @@
 
 <h1 align="center">dsh-perf-freeze · 渲染性能</h1>
 
-<p align="center">把界面里最贵的无限循环动画停掉，一条 CSS，主线程占用实测 <b>34.8% → 2.3%</b>。</p>
+<p align="center">把界面里最贵的无限循环动画停掉，两条规则，主线程占用实测 <b>34.8% → 2.3%</b>。</p>
 
 <p align="center">
   <a href="https://www.npmjs.com/package/dsh-perf-freeze"><img src="https://img.shields.io/npm/v/dsh-perf-freeze.svg" alt="npm version"></a>
@@ -37,7 +37,7 @@ DSH 在「有任务在跑」时，会给每个进行中的行挂上加载动效�
 | `state-dot-spin` / `state-dot-dash` | 14×14 SVG 转圈点 | 1.5s linear infinite |
 | `row-shimmer-sweep` / `row-shimmer-highlight` | 每行两层扫光（sweep 带 `mask-image`，highlight 只有 `transform`） | 1.5s steps(48) infinite |
 
-屏幕面积占比不到 1%，代价却极大。2026-12-04 在本机（MacBook Pro，macOS 27.2.1，DSH 0.2.2-rc.5）用 CDP 取 React 主线程 `TaskDuration`：
+屏幕面积占比不到 1%，代价却极大。2026-12-04 在本机（MacBook Pro，macOS 27.2.1，DSH 0.2.2-rc.5）用 CDP 取 React 主线程 `TaskDuration`（当时用的是把全部动画压成 0 时长的 `*` 方案）：
 
 | 状态 | 主线程 Task | Style | Layout |
 |---|---|---|---|
@@ -52,6 +52,20 @@ DSH 在「有任务在跑」时，会给每个进行中的行挂上加载动效�
 2. DSH 桌面窗口是透明 + 系统 vibrancy，每帧还要与桌面**重新合成**。
 
 同一次测量中，GPU 侧另有约 20–25% 的开销。小元素之所以贵，是因为它在持续制造合成工作，而不是因为它大。
+
+### 收紧后复测
+
+上表的 34.8% → 2.3% 是在「全量压制」下测的。改成两条精确规则后，2026-12-07 用本机 DSH 0.2.2-rc.5 的**真实 CSS**（`dsh-web-frontend/dist/assets/index-CSAdOBx6.css`，未删改）+ 按 `zd()` / `V2()` 源码逐属性还原的 DOM，在 headless Chrome 158 里做了三档对照，每次取 5 秒窗口的 `TaskDuration`，重复 2–3 次：
+
+| 场景 | 无插件 | 旧 `*` 方案 | 现在两条规则 |
+|---|---|---|---|
+| 2 转圈点 + 2 扫光（即上表基准场景，8 个动画） | 193 / 255 / 268 ms | 1.0 / 2.5 / 6.6 ms | **2.3 / 2.3 / 2.8 ms** |
+| 2 转圈点 + 12 扫光 | 394 / 456 ms | 4.6 / 12.2 ms | **1.9 / 2.9 ms** |
+| 仅 hero 双点（无目标动画，对照组） | 2.2 / 2.8 ms | 3.0 / 14.3 ms | 2.1 / 3.1 ms |
+
+基准场景两者中位数 2.5 ms 对 2.3 ms —— 持平。扫光多时新版反而更快（2.4 ms 对 8.4 ms）：`display: none` 把静态的 mask 层一起拿掉了，旧方案只是让它不动。对照组说明被放回来的那些循环动画（骨架屏 `opacity`、hero 点 `step-end`、上传进度 `transform`）成本在噪声以内。
+
+这些**绝对值不能和上面的 34.8% 直接比**：headless 没有透明窗口 + vibrancy，而那部分放大正是 34.8% 的前提。这组数据只用于同一环境下横向比较三种方案。真机 `TaskDuration` 尚未复测，数字待补。
 
 ## 做的是什么
 
@@ -142,7 +156,7 @@ curl -s http://127.0.0.1:9222/json/list   # 找到页面 target
 |---|---|
 | 加载动画变静态 | 转圈点、行扫光不再动；「用时」文字仍在走，仍能看出在干活 |
 | 一次性入场/退场动画不受影响 | toast、弹窗、菜单、tooltip 的淡入滑入全部保留 |
-| 其他动画不受影响 | 终端光标闪烁、文件上传进度条、账户页扫边、第三方插件的装饰动画照旧运行 |
+| 其他动画不受影响 | 终端光标闪烁、文件上传进度条、插件详情骨架屏、hero 省略号点等照旧运行（旧版会一并停掉，实测这些成本在噪声以内） |
 | `animationstart` 空转 | 转圈点组件用它重置 `getAnimations()` 的 `startTime` 做多 spinner 相位同步；动画停掉后该机制不再产生效果，无害 |
 | 伪元素动画不受影响 | 选择器不匹配 `::before` / `::after`；当前 DSH 的加载动画都在元素自身 |
 | Shadow DOM 内部不受影响 | 样式不穿透 shadow root |
@@ -191,6 +205,10 @@ cd ..
 
 从 `dsh.profile.bundles` 移除该行并重启；样式元素会随清理函数一起消失。也可以只在 **Plugins** 面板里禁用。
 
+## 贡献者
+
+- **[@hetongxue232](https://github.com/hetongxue232)** —— [#1](https://github.com/baobao1994/dsh-perf-freeze/pull/1)：把 `*` 全量压制改成只停两类循环动画，修掉 toast 被 0s 时长 + `forwards` 终态压成不可见的问题；顺带删掉两条死规则（不存在的 `.Spinner`、`animation-iteration-count`）并修正文档里的规格错误。
+
 ## 许可
 
 [MIT](./LICENSE) © 2026 gww
@@ -199,7 +217,7 @@ cd ..
 
 ## English
 
-**dsh-perf-freeze** is a tiny DeepSeek Harness (DSH) plugin that stops the expensive infinite keyframe animations in the UI: the 14×14 spinner dot and the per-row shimmer (whose sweep layer carries `mask-image`). Measured on a MacBook Pro (macOS 27.2.1, DSH 0.2.2-rc.5): main-thread `TaskDuration` dropped from **34.8% to 2.3%** while 8 animations were running.
+**dsh-perf-freeze** is a tiny DeepSeek Harness (DSH) plugin that stops the expensive infinite keyframe animations in the UI: the 14×14 spinner dot and the per-row shimmer (whose sweep layer carries `mask-image`). Measured on a MacBook Pro (macOS 27.2.1, DSH 0.2.2-rc.5): main-thread `TaskDuration` dropped from **34.8% to 2.3%** while 8 animations were running — that number was taken with the earlier blanket `*` rule. After narrowing to two selectors, a headless re-check against the real 0.2.2-rc.5 CSS and a DOM rebuilt from the upstream JSX shows the same steady-state cost as the blanket rule (2.5 ms vs 2.3 ms of main-thread task time per 5 s in the same 8-animation scenario) and less when many shimmers are on screen, because `display: none` also drops the static mask layer.
 
 It injects one rule pair — `svg[data-state="ongoing"] * { animation: none !important }` plus `[data-shimmer] > [aria-hidden][inert] { display: none !important }` — anchored on DOM attributes the upstream JSX writes unconditionally, so CSS Modules hashes never bind it to a DSH version. Only those two looping animations stop; one-shot entrance/exit animations (toast, modal, menu, tooltip), transitions, and every other animation in the app keep running.
 
@@ -208,3 +226,5 @@ Install: **Plugins → Add plugin → `dsh-perf-freeze`**. On a CLI-launched pro
 Trade-offs: loaders become static while the elapsed-time text keeps counting. Nothing else is silenced. If an upstream release renames `data-state` or stops passing `inert` to the shimmer layer, both rules go silently inert and the animations return (performance reverts, functionality unaffected) — the verification snippet in the Chinese section catches this. It does not touch WAAPI/`requestAnimationFrame` animations, pseudo-elements, shadow DOM, vibrancy, or backdrop blur.
 
 Requires DSH `>= 0.2.2-rc.1 < 0.3.0` and Node `>= 20`. MIT licensed.
+
+Contributors: [@hetongxue232](https://github.com/hetongxue232) narrowed the rule set from `*` to the two targeted selectors and fixed the toast that the blanket rule left invisible ([#1](https://github.com/baobao1994/dsh-perf-freeze/pull/1)).
