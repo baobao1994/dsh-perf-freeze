@@ -1,7 +1,7 @@
 {
   "name": "dsh-perf-freeze",
-  "version": "0.1.1",
-  "description": "停掉 DSH 界面里最贵的无限循环动画（转圈点、行扫光），实测主线程占用 34.8% → 2.3%。Stops DSH's expensive infinite keyframe animations.",
+  "version": "0.2.0",
+  "description": "停掉 DSH 界面里最贵的无限循环动画（转圈点、行扫光），实测主线程占用 34.8% → 2.3%。兼容 DSH 0.2.x 与 0.3.x。Stops DSH's expensive infinite keyframe animations.",
   "type": "module",
   "main": "index.js",
   "exports": {
@@ -14,10 +14,12 @@
   "files": [
     "index.js",
     "client.js",
+    "update.js",
     "cordis.patch.yml",
     "locale/*.json",
     "icon.png",
     "README.md",
+    "CHANGELOG.md",
     "LICENSE",
     "docs/benchmark.svg"
   ],
@@ -46,7 +48,7 @@
   },
   "engines": {
     "node": ">=20",
-    "dsh": ">=0.2.2-rc.1 <0.3.0-0"
+    "dsh": ">=0.2.2-rc.1 <0.4.0-0"
   },
   "dsh": {
     "bundle": {
@@ -56,5 +58,8 @@
       "platform": "web",
       "immediately": true
     }
+  },
+  "scripts": {
+    "test": "node --test test/update.test.mjs test/route.test.mjs"
   }
 }
