@@ -135,6 +135,72 @@ window.__ModuleLoader__.load({
       ;(document.head || document.documentElement).appendChild(el)
     }
 
+    /**
+     * 拆掉三条会把 class 失效放大到整棵聊天树的 CSS 规则。
+     *
+     * 2026-12-17 trace：滚动返回底部时 TurnNavigator 切换 `_4if9eW_markActive`，
+     * 只是改了一个 class，却被下面三处样式 rule 的 invalidation set 放大成
+     * 9,605 元素的 UpdateLayoutTree（68–77ms/次）。单独删除任一组不够，要一起修：
+     *
+     *   - theme FontSettingsGroup：`.group > :nth-child(2) > :last-child`
+     *   - settings GeneralSection：`:where(:not(:has(~ [data-slot-error], …)))`
+     *   - ds-harness-remote：`.dshRemoteServiceAddress:has(form) > span`
+     *
+     * 实测改完 class 切换的强制 layout 从 ~60–80ms 降到 ~2.5ms。
+     * 用属性/路径识别而不是写死哈希类名；DSH 升级后匹配不到就自动 no-op。
+     * 样式只在匹配时用 CSSOM 改 selectorText，不改 DOM，也不碰规则顺序。
+     */
+    function defuseInvalidatingSelectors() {
+      if (typeof document === 'undefined' || typeof MutationObserver === 'undefined') return () => {}
+      const changed = new Map()
+      const apply = () => {
+        for (const sheet of Array.from(document.styleSheets)) {
+          let rules
+          try {
+            rules = sheet.cssRules
+          } catch {
+            continue
+          }
+          const owner = sheet.ownerNode
+          const path = typeof owner?.getAttribute === 'function' ? owner.getAttribute('data-path') || '' : ''
+          for (const rule of Array.from(rules)) {
+            const selector = rule.selectorText
+            if (typeof selector !== 'string') continue
+            let next = null
+            if (path.endsWith('FontSettingsGroup.module.css') && selector.includes(':nth-child(2) > :last-child')) {
+              // 语义等价：展开区是最后一个直接子元素，它的最后一个子行不要底边。
+              next = selector.replace(/:nth-child\(2\) > :last-child/g, ':last-child > :last-child')
+            } else if (path.endsWith('GeneralSection.module.css') && selector.includes(':where(:not(:has(~ [data-slot-error], ~ [data-slot-item] > *)))')) {
+              // 最后一项去底边只是美化；规则本身是全局 :has() 的放大器，删掉。
+              next = ':not(*)'
+            } else if (selector.includes('dshRemoteServiceAddress') && selector.includes(':has(form)') && selector.includes('> span')) {
+              // 只在“编辑服务地址”时生效的排版规则；删掉它只影响那一处的换行。
+              next = ':not(*)'
+            }
+            if (next === null || next === selector) continue
+            try {
+              if (!changed.has(rule)) changed.set(rule, selector)
+              rule.selectorText = next
+            } catch {
+              // 某一版 Chrome/CSSOM 不接受改 selector：跳过，不能中断其它规则。
+            }
+          }
+        }
+      }
+      apply()
+      const observer = new MutationObserver(apply)
+      observer.observe(document.head || document.documentElement, { childList: true, subtree: true })
+      return () => {
+        observer.disconnect()
+        for (const [rule, selector] of changed) {
+          try {
+            rule.selectorText = selector
+          } catch {}
+        }
+        changed.clear()
+      }
+    }
+
     // ---------------------------------------------------------------------
     // 文案：只跟随 DSH 的界面语言，不建立自己的文案注册表。
     // ---------------------------------------------------------------------
@@ -448,6 +514,8 @@ window.__ModuleLoader__.load({
           document.getElementById(STYLE_ID)?.remove()
         }
       }, 'dsh-perf-freeze: stop infinite keyframe animations')
+
+      ctx.effect(() => defuseInvalidatingSelectors(), 'dsh-perf-freeze: defuse global :has() invalidations')
 
       // 跟随 DSH 的界面语言；`locale` 是可选服务，缺失时保持中文默认。
       ctx.effect(() => {

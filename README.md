@@ -4,7 +4,7 @@
 
 <h1 align="center">dsh-perf-freeze · 渲染性能</h1>
 
-<p align="center">把界面里最贵的无限循环动画停掉，主线程占用实测 <b>34.8% → 2.3%</b>；DSH 0.2.x 与 0.3.x 都兼容。</p>
+<p align="center">把界面里最贵的无限循环动画停掉，主线程占用实测 <b>34.8% → 2.3%</b>；并拆掉 3 条会把 class 变化放大成全局样式重算的 CSS 规则，近底部滚动 p95 <b>100 → 16.8 ms</b>。DSH 0.2.x 与 0.3.x 都兼容。</p>
 
 <p align="center">
   <a href="https://www.npmjs.com/package/dsh-perf-freeze"><img src="https://img.shields.io/npm/v/dsh-perf-freeze.svg" alt="npm version"></a>
@@ -13,7 +13,7 @@
   <a href="https://github.com/deepseek-ai/deepseek-harness"><img src="https://img.shields.io/badge/DSH-0.2.x%20%2B%200.3.x-4f46e5" alt="DSH"></a>
 </p>
 
-<p align="center">一个 <a href="https://github.com/deepseek-ai/deepseek-harness">DeepSeek Harness</a> 插件。停动画只用一条 CSS，零依赖；版本页走 DSH 自己的插件管理器。</p>
+<p align="center">一个 <a href="https://github.com/deepseek-ai/deepseek-harness">DeepSeek Harness</a> 插件。停动画只用一条 CSS，样式失效修复只用 CSSOM，零依赖；版本页走 DSH 自己的插件管理器。</p>
 
 <p align="center">
   <a href="#为什么">为什么</a> ·
@@ -25,6 +25,7 @@
 ---
 
 - 只停**这两类无限循环动画** —— 一次性入场/退场动画与 `transition` 全部照旧
+- 拆掉 3 处把 class 变化放大成整棵聊天树样式重算的 `:has()` / 结构伪类规则 —— 修掉滚动到底部的 68–100ms 卡顿（p95 100 → 16.8ms，0/120 帧 >20ms）
 - 用 DOM 上写死的属性做锚点，不写死 CSS Modules 哈希类名 —— DSH 升级后不会失效
 - 同时覆盖 0.2.x 的 SVG 转圈点和 0.3.0 起的 `<span>` 版（DSH 0.3.0 重写了这个组件，只认 `svg` 的旧选择器会静默失效）
 - 零依赖、不读任何业务数据 —— 停动画只往 `document.head` 塞一个 `<style>`；版本页只在打开或点「检查更新」时才通过 DSH 的插件管理器问一次 registry
@@ -119,6 +120,35 @@ svg[data-state="ongoing"] * { animation: none !important; will-change: auto !imp
 
 样式元素的 id 是 `dsh-perf-freeze`，插件被禁用或卸载时由 effect 的清理函数移除，不留残渣。
 
+## 滚动卡顿：拆掉三处全局 CSS 失效放大器
+
+0.3.0 新增，和冻结动画是两条独立的能力。2026-12-17 在 DSH 0.3.0-rc.3 的长会话里：**靠近底部来回滚动**会出现周期性 60–100 ms 卡顿；停在任意固定高度（例如 5,000 px）反而不一定复现——它跟着“碰到底 / 离开底”走。
+
+CDP trace（120 帧，底边 −0…1,000 px；该窗口 rAF 基线 p50 = 16.7 ms）：
+
+| | p50 | p95 | max | >20 ms 帧 |
+|---|---:|---:|---:|---:|
+| 修复前 | 16.7 ms | 100.0 ms | 100.1 ms | 16 / 120 |
+| 修复后 | 16.7 ms | **16.8 ms** | **17.5 ms** | **0 / 120** |
+
+根因不在监听器或内存：滚动碰底/离底时 TurnNavigator 的活跃点会在 18 ↔ 17 之间切，只改了一个 `_4if9eW_markActive` class；但页面里另有三处组件的 CSS，把它放大成 `UpdateLayoutTree`：
+
+- `UpdateLayoutTree(elementCount≈9,605)` 68–77 ms + 4,512 元素 31–36 ms，每个 sine 周期反复出现；3.2s trace 内有 31 个 >20 ms 的 `RunTask`、360 次 `pseudo=has` invalidation、`Affected by :has()` 1,388 次；
+- 受控实验：给同一元素加一个完全没用到的 class 也要 62.8 ms；改 `aria-current` 只要 0.1 ms——这是 CSS 失效范围，不是 JavaScript/监听器；
+- 三处必须一起改：只停前两张样式表后，trace 里仍有 15 × 43 ms 的 `UpdateLayoutTree`（2,942 个 span），来自 ds-harness-remote 的 `:has(form)`。
+
+修复在 `client.js` 的 `defuseInvalidatingSelectors()`：插件 mount 时扫描 CSSOM，改写这三条 selector；用 MutationObserver 看 `document.head` 后来插入的样式；卸载时恢复原文。
+
+| 来源 | 原 selector | 改成 |
+|---|---|---|
+| theme `FontSettingsGroup.module.css` | `.YC1hpq_group > :nth-child(2) > :last-child` | `.YC1hpq_group > :last-child > :last-child`（展开时等价） |
+| settings-general `GeneralSection.module.css` | `:where(:not(:has(~ [data-slot-error], …)))` 规则 | 该规则改为 `:not(*)` |
+| ds-harness-remote | `.dshRemoteServiceAddress:has(form) > span` | 该规则改为 `:not(*)` |
+
+三处都改后，`markActive` class 切换的强制 layout 从 56–60 ms 降到 **1.6 ms**。已 reload 验证。代价只有设置页两处轻微外观退化：GeneralSection 最后一项多一条发丝底边；ds-harness-remote 编辑服务地址时 label 不再独占一行。DSH 升级后 selector 形状变化则自动 no-op（性能退回原样、不报错）。
+
+完整的 trace 数据、逐项删除实验和验证步骤见 [docs/css-invalidation-fix.md](./docs/css-invalidation-fix.md)。
+
 ## 安装
 
 需要 DSH `>= 0.2.2-rc.1 < 0.4.0`、Node `>= 20`。0.2.x 的实测在 0.2.2-rc.5 上做；0.3.0 起的规则按 0.3.0-rc.1 的组件源码核对，没有重跑主线程对照（见上）。
@@ -183,6 +213,13 @@ curl -s http://127.0.0.1:9222/json/list   # 找到页面 target
 
 对比「动画在跑」与「停掉动画」两个状态，各采 30 秒左右即可复现量级差异。
 
+检查 0.3.0 的 CSS 失效修补（刚 mount 完的会话）：
+
+```js
+[...document.styleSheets].flatMap(s => { try { return [...s.cssRules] } catch { return [] } })
+  .filter(r => r.selectorText === ':not(*)').length   // 2 → 两条 :has() 规则已停用
+```
+
 ## 版本更新
 
 「设置 → 插件 → dsh-perf-freeze 详情页」里多一节 **版本更新**：当前版本、最新版本、安装来源、版本历史，以及一个更新按钮。
@@ -212,6 +249,8 @@ curl -s http://127.0.0.1:9222/json/list   # 找到页面 target
 | 不处理 WAAPI / JS 驱动的动画 | `requestAnimationFrame`、`element.animate()` 照旧跑 |
 | 不处理模糊与透明窗口合成 | 那是另一个方向（见下节） |
 | 上游改属性名会静默失效 | 三条规则都靠 DOM 属性锚定；若某版 DSH 改了 `data-state` 的值、不再给转圈点加 `aria-hidden`、或不再给扫光层传 `inert`，对应规则静默失效（性能退回原样，界面功能不受损），不报错。见上方自检 |
+| CSS 失效修补有轻微外观代价 | GeneralSection 最后一项多一条发丝底边；ds-harness-remote 只在编辑服务地址时 label 不再独占一行；不影响聊天区 |
+| 上游改 selector 后 CSS 修补会 no-op | `defuseInvalidatingSelectors()` 按 `data-path` 和 selector 结构匹配，不写死哈希类名；匹配不到就不改动，性能退回原样，界面不受损 |
 
 如果只想要「窗口隐藏时才暂停」，或者想按开关分项治理，本插件不是那个工具。
 
@@ -233,7 +272,7 @@ DSH 生态里已经有一批性能向插件，职责不同，可以叠加：
 
 宿主半边有两件事：挂载 Loader 行（客户端模块扫描的是**已挂载的 Loader 条目**，没有 `cordis.patch.yml` 里那一行，`client.js` 不会被下发），以及 `update.js` + `index.js` 里给版本页用的 `/perf-freeze/update` 路由。路由注册在可选的 `webServer` 注入里，没有 Web 层的组合照常挂载，只是没有版本页。
 
-浏览器半边是 `client.js`，通过 `window.__ModuleLoader__.load` 注册，往 `document.head` 注入一条样式，并往 `plugins.detail.section` 插槽注册版本页（DSH 0.3.0 已移除旧的 `settings.plugins.tab`）。
+浏览器半边是 `client.js`，通过 `window.__ModuleLoader__.load` 注册：往 `document.head` 注入动画冻结样式；调用 `defuseInvalidatingSelectors()`（挂载时用 CSSOM 改写三条 selector，MutationObserver 盯住 head 的新样式，清理时恢复）；往 `plugins.detail.section` 插槽注册版本页（DSH 0.3.0 已移除旧的 `settings.plugins.tab`）。
 
 ```bash
 node --check client.js   # 语法检查（index.js / update.js 同理）
@@ -261,6 +300,7 @@ cd ..
 
 | 版本 | 变更 |
 |---|---|
+| 0.3.0 | 修掉 DSH 0.3.0 滚动到底部的 68–100 ms 卡顿：用 CSSOM 拆掉 theme / settings-general / ds-harness-remote 三处全局 CSS 失效放大器，class 切换 56–60 ms → 1.6 ms，滚动 p95 100 → 16.8 ms（0/120 帧 >20 ms）；新增 [docs/css-invalidation-fix.md](./docs/css-invalidation-fix.md) 与 `tools/cdp-probe.mjs` |
 | 0.2.0 | 支持 DSH 0.3.x：`engines.dsh` 放开到 `< 0.4.0`（旧范围会让 DSH 直接拒绝加载）；补上 0.3.0 把转圈点从 `<svg>` 换成 `<span>` 后的锚点 `[data-state="ongoing"][aria-hidden="true"] *`，旧规则保留以兼容 0.2.x；新增 `will-change: auto` 回收冻结后空占的合成层；新增「版本更新」页（走 DSH 自己的 PluginManager，说明来自包内 `CHANGELOG.md`） |
 | 0.1.1 | 只停两类循环动画，修掉 `*` 方案把 toast 压成不可见（[#1](https://github.com/baobao1994/dsh-perf-freeze/pull/1)） |
 | 0.1.0 | 首发：`*` 全量压制 |
@@ -282,6 +322,8 @@ cd ..
 It injects three rules — `svg[data-state="ongoing"] *` for the 0.2.x SVG spinner, `[data-state="ongoing"][aria-hidden="true"] *` for the 0.3.0 `<span>` rewrite, and `[data-shimmer] > [aria-hidden][inert] { display: none !important }` for the row shimmer — anchored on DOM attributes the upstream JSX writes unconditionally, so CSS Modules hashes never bind it to a DSH version. The spinner rules also reset `will-change`, which would otherwise keep 24 dead composited layers alive across 8 loaders. Only those two looping animations stop; one-shot entrance/exit animations (toast, modal, menu, tooltip), transitions, and every other animation in the app keep running.
 
 DSH 0.3.0 rewrote the spinner from `<svg data-state="ongoing">` to `<span data-state="ongoing" aria-hidden="true">` with compositor-only transforms, which is exactly why 0.1.x went silently inert there: the old selector matched nothing and only the shimmer rule kept working. The `aria-hidden` test on the new rule matters because tool and command row roots carry `data-state="ongoing"` too — without it the rule would silence a whole row. The 0.2.0 release accepts DSH `< 0.4.0`; the 0.2.x numbers above were not re-measured on 0.3.0, where the remaining win sits in the mask-backed shimmer rather than the spinner.
+
+0.3.0 adds a second, independent fix for scroll stutter. In a long DSH 0.3.0-rc.3 session, scrolling near the bottom produced repeating 68–100 ms hitches: the TurnNavigator flips its `_4if9eW_markActive` class, and three unrelated stylesheet rules amplified that single class change into an `UpdateLayoutTree` over 9,605 elements (68–77 ms per cycle). `defuseInvalidatingSelectors()` rewrites those three selectors through CSSOM on mount (observing new `<style>` nodes; restoring on unload; no-op if the selector shape changes upstream). After the fix, near-bottom scroll p95 went from 100.0 to 16.8 ms with 0/120 frames over 20 ms. Trade-offs are two minor settings-only layout details: the last general-settings row gets a hairline instead of none, and the remote-service-address label no longer takes its own line while editing. Full trace and controls: [docs/css-invalidation-fix.md](./docs/css-invalidation-fix.md).
 
 Install: **Plugins → Add plugin → `dsh-perf-freeze`**. On a CLI-launched profile, `dsh plugin --profile <name> add dsh-perf-freeze` plus a `dsh.profile.bundles` entry (the Electron-managed `desktop` profile only accepts the panel).
 

@@ -23,15 +23,16 @@ function bundle(overrides = {}) {
 test('reads the packaged changelog', () => {
   const sections = readChangelog()
   assert.ok(sections.size >= 3, `expected at least 3 versions, got ${String(sections.size)}`)
-  const latest = sections.get('0.2.0')
-  assert.ok(latest, 'missing 0.2.0')
-  assert.equal(latest.date, '2026-12-13')
-  assert.ok(latest.notes.length > 0, '0.2.0 should list changes')
+  const latest = sections.get('0.3.0')
+  assert.ok(latest, 'missing 0.3.0')
+  assert.equal(latest.date, '2026-12-17')
+  assert.ok(latest.notes.length > 0, '0.3.0 should list changes')
+  assert.ok(sections.get('0.2.0'), 'missing 0.2.0')
   assert.ok(sections.get('0.1.0'), 'missing 0.1.0')
 })
 
 test('reports the version this checkout carries', () => {
-  assert.equal(currentVersion(), '0.2.0')
+  assert.equal(currentVersion(), '0.3.0')
 })
 
 test('falls back to the changelog when no plugin manager is available', async () => {
@@ -41,7 +42,7 @@ test('falls back to the changelog when no plugin manager is available', async ()
   assert.equal(view.problem.code, 'no-manager')
   assert.equal(view.available, false)
   assert.ok(view.versions.length >= 3, 'changelog history still lists versions')
-  assert.ok(view.versions.some((entry) => entry.version === '0.2.0' && entry.state === 'current'))
+  assert.ok(view.versions.some((entry) => entry.version === '0.3.0' && entry.state === 'current'))
 })
 
 test('a linked checkout is not offered an update', async () => {
