@@ -4,13 +4,13 @@
 
 <h1 align="center">dsh-perf-freeze · 渲染性能</h1>
 
-<p align="center">把界面里最贵的无限循环动画停掉，主线程占用实测 <b>34.8% → 2.3%</b>；并拆掉 3 条会把 class 变化放大成全局样式重算的 CSS 规则，近底部滚动 p95 <b>100 → 16.8 ms</b>。DSH 0.2.x 与 0.3.x 都兼容。</p>
+<p align="center">把界面里最贵的无限循环动画停掉，主线程占用实测 <b>34.8% → 2.3%</b>；并拆掉 3 条会把 class 变化放大成全局样式重算的 CSS 规则，近底部滚动 p95 <b>100 → 16.8 ms</b>。DSH 0.2.x–0.4.x 都兼容。</p>
 
 <p align="center">
   <a href="https://www.npmjs.com/package/dsh-perf-freeze"><img src="https://img.shields.io/npm/v/dsh-perf-freeze.svg" alt="npm version"></a>
   <a href="./LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue.svg" alt="license MIT"></a>
   <a href="https://nodejs.org"><img src="https://img.shields.io/badge/node-%3E%3D20-3c873a" alt="node"></a>
-  <a href="https://github.com/deepseek-ai/deepseek-harness"><img src="https://img.shields.io/badge/DSH-0.2.x%20%2B%200.3.x-4f46e5" alt="DSH"></a>
+  <a href="https://github.com/deepseek-ai/deepseek-harness"><img src="https://img.shields.io/badge/DSH-0.2.x%20to%200.4.x-4f46e5" alt="DSH"></a>
 </p>
 
 <p align="center">一个 <a href="https://github.com/deepseek-ai/deepseek-harness">DeepSeek Harness</a> 插件。停动画只用一条 CSS，样式失效修复只用 CSSOM，零依赖；版本页走 DSH 自己的插件管理器。</p>
@@ -151,7 +151,7 @@ CDP trace（120 帧，底边 −0…1,000 px；该窗口 rAF 基线 p50 = 16.7 m
 
 ## 安装
 
-需要 DSH `>= 0.2.2-rc.1 < 0.4.0`、Node `>= 20`。0.2.x 的实测在 0.2.2-rc.5 上做；0.3.0 起的规则按 0.3.0-rc.1 的组件源码核对，没有重跑主线程对照（见上）。
+需要 DSH `>= 0.2.2-rc.1 < 0.5.0-0`、Node `>= 20`。0.4.0-rc.1 的 DOM 锚点与插件管理器接口已按源码重新核对；早先的性能数字来自 0.2.2-rc.5 / 0.3.0-rc.3，0.4 上没有重跑主线程对照（见上）。
 
 > **0.1.x 用户在 0.3.0 上会遇到 `incompatible-version`**：旧版声明 `dsh: ">=0.2.2-rc.1 <0.3.0-0"`，bundle 会被 DSH 直接拒绝，插件行都不会挂上。0.2.0 把范围放开到 `< 0.4.0`，并补上 0.3.0 的 DOM 锚点。
 
